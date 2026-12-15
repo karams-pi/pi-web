@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -10,7 +11,13 @@ namespace Pi.Api.Controllers;
 public class FornecedoresController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public FornecedoresController(AppDbContext db) => _db = db;
+    private readonly CatalogCacheService _cache;
+
+    public FornecedoresController(AppDbContext db, CatalogCacheService cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Fornecedor>>> GetAll()
@@ -28,6 +35,7 @@ public class FornecedoresController : ControllerBase
     {
         _db.Fornecedores.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
 
@@ -41,6 +49,7 @@ public class FornecedoresController : ControllerBase
         item.Cnpj = input.Cnpj;
 
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 
@@ -52,6 +61,7 @@ public class FornecedoresController : ControllerBase
 
         _db.Fornecedores.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 }

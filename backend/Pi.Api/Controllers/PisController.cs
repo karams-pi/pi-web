@@ -13,12 +13,14 @@ public class PisController : ControllerBase
     private readonly AppDbContext _db;
     private readonly CotacaoService _cotacaoService;
     private readonly PiExportService _exportService;
+    private readonly CatalogCacheService _cache;
 
-    public PisController(AppDbContext db, CotacaoService cotacaoService, PiExportService exportService)
+    public PisController(AppDbContext db, CotacaoService cotacaoService, PiExportService exportService, CatalogCacheService cache)
     {
         _db = db;
         _cotacaoService = cotacaoService;
         _exportService = exportService;
+        _cache = cache;
     }
 
     [HttpGet("{id}/excel")]
@@ -282,15 +284,18 @@ public class PisController : ControllerBase
         _db.Pis.Add(pi);
         
         // Update product codes if provided
+        bool moduleCodeUpdated = false;
         if (pi.PiItens != null)
         {
             foreach (var item in pi.PiItens)
             {
-                await UpdateModuleCode(item.IdModuloTecido, item.TempCodigoModuloTecido);
+                if (await UpdateModuleCode(item.IdModuloTecido, item.TempCodigoModuloTecido))
+                    moduleCodeUpdated = true;
             }
         }
 
         await _db.SaveChangesAsync();
+        if (moduleCodeUpdated) _cache.InvalidateModulosTecidos();
         
         return CreatedAtAction(nameof(GetById), new { id = pi.Id }, new 
         { 
@@ -417,6 +422,7 @@ public class PisController : ControllerBase
         var itemsToDelete = existingPi.PiItens.Where(i => !incomingItemIds.Contains(i.Id)).ToList();
         foreach (var i in itemsToDelete) _db.PiItens.Remove(i);
 
+        bool moduleCodeUpdated = false;
         foreach (var entry in flatIncomingItems) {
             var incomingData = entry.data;
             var incomingParent = entry.parentPiece;
@@ -450,10 +456,12 @@ public class PisController : ControllerBase
                 }
                 existingPi.PiItens.Add(newItem);
             }
-            await UpdateModuleCode(incomingData.IdModuloTecido, incomingData.TempCodigoModuloTecido);
+            if (await UpdateModuleCode(incomingData.IdModuloTecido, incomingData.TempCodigoModuloTecido))
+                moduleCodeUpdated = true;
         }
 
         await _db.SaveChangesAsync();
+        if (moduleCodeUpdated) _cache.InvalidateModulosTecidos();
         return Ok(existingPi);
     }
 
@@ -488,18 +496,20 @@ public class PisController : ControllerBase
         
         return NoContent();
     }
-    private async Task UpdateModuleCode(long idModuloTecido, string? codigo)
+    private async Task<bool> UpdateModuleCode(long idModuloTecido, string? codigo)
     {
-        if (string.IsNullOrWhiteSpace(codigo)) return;
+        if (string.IsNullOrWhiteSpace(codigo)) return false;
         
         var moduloTecido = await _db.ModulosTecidos.FirstOrDefaultAsync(x => x.Id == idModuloTecido);
         if (moduloTecido != null)
         {
-            moduloTecido.CodigoModuloTecido = codigo.Trim();
-            // We don't need to call SaveChanges here if it's called in the parent method, 
-            // but for safety in case it's not tracked or we want to be sure:
-            // Actually, in Create/Update we call SaveChanges at the end. 
-            // Since this context is the same, tracking changes should work.
+            var trimmed = codigo.Trim();
+            if (moduloTecido.CodigoModuloTecido != trimmed)
+            {
+                moduloTecido.CodigoModuloTecido = trimmed;
+                return true;
+            }
         }
+        return false;
     }
 }

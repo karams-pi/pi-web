@@ -161,6 +161,7 @@ public class PiExportService
     public async Task<byte[]> ExportToExcelAsync(long piId, string currency = "EXW", int validity = 30, string lang = "PT")
     {
         var pi = await _context.Pis
+            .AsSplitQuery()
             .Include(p => p.Cliente)
             .Include(p => p.Fornecedor)
             .Include(p => p.Frete)

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -11,20 +12,23 @@ public class ModulosController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly Services.ModuloExportService _exportService;
+    private readonly CatalogCacheService _cache;
 
-    public ModulosController(AppDbContext db, Services.ModuloExportService exportService)
+    public ModulosController(AppDbContext db, Services.ModuloExportService exportService, CatalogCacheService cache)
     {
         _db = db;
         _exportService = exportService;
+        _cache = cache;
     }
 
     [HttpPost("excel")]
     public async Task<IActionResult> ExportExcel([FromBody] ModuloExportRequest request)
     {
         var query = _db.Modulos
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(m => m.Fornecedor)
             .Include(m => m.Categoria)
-            .Include(m => m.Marca)
             .Include(m => m.ModulosTecidos.Where(mt => mt.FlAtivo))
                 .ThenInclude(mt => mt.Tecido)
             .AsQueryable();
@@ -63,9 +67,16 @@ public class ModulosController : ControllerBase
         }
 
         var modules = await query.ToListAsync();
+        var marcasDict = await _cache.GetMarcasDictionaryAsync(_db);
+        foreach (var m in modules)
+        {
+            if (marcasDict.TryGetValue(m.IdMarca, out var marca))
+                m.Marca = marca;
+        }
         
         // Load all configs to handle supplier-specific logic
         var configs = await _db.Configuracoes
+            .AsNoTracking()
             .OrderByDescending(c => c.DataConfig)
             .ToListAsync();
 
@@ -79,13 +90,21 @@ public class ModulosController : ControllerBase
         var moduleIds = request.Items.Select(i => i.ModuloId).Distinct().ToList();
         
         var modules = await _db.Modulos
+            .AsNoTracking()
+            .AsSplitQuery()
             .Include(m => m.Fornecedor)
             .Include(m => m.Categoria)
-            .Include(m => m.Marca)
             .Include(m => m.ModulosTecidos.Where(mt => mt.FlAtivo))
                 .ThenInclude(mt => mt.Tecido)
             .Where(m => moduleIds.Contains(m.Id))
             .ToListAsync();
+
+        var marcasDict = await _cache.GetMarcasDictionaryAsync(_db);
+        foreach (var m in modules)
+        {
+            if (marcasDict.TryGetValue(m.IdMarca, out var marca))
+                m.Marca = marca;
+        }
 
         var modulesDict = modules.ToDictionary(m => m.Id);
 
@@ -103,6 +122,7 @@ public class ModulosController : ControllerBase
         }
         
         var configs = await _db.Configuracoes
+            .AsNoTracking()
             .OrderByDescending(c => c.DataConfig)
             .ToListAsync();
 
@@ -159,82 +179,11 @@ public class ModulosController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10)
     {
-        var query = _db.Modulos
-            .AsNoTracking()
-            .Include(m => m.ModulosTecidos)
-            .ThenInclude(mt => mt.Tecido)
-            .Include(m => m.Marca)
-            .AsQueryable();
-
-        // 1. Filter Brands (always active)
-        query = query.Where(x => x.Marca != null && x.Marca.FlAtivo);
-
-        // 2. Apply Filters
-        if (!string.IsNullOrEmpty(search))
-        {
-            var lower = search.ToLower();
-            query = query.Where(x => x.Descricao.ToLower().Contains(lower) || x.Id.ToString().Contains(lower));
-        }
-
-        if (idFornecedor.HasValue)
-            query = query.Where(x => x.IdFornecedor == idFornecedor.Value);
-
-        if (idCategoria.HasValue)
-            query = query.Where(x => x.IdCategoria == idCategoria.Value);
-
-        if (idMarca.HasValue)
-            query = query.Where(x => x.IdMarca == idMarca.Value);
-
-        if (idTecido.HasValue)
-            query = query.Where(x => x.ModulosTecidos.Any(mt => mt.IdTecido == idTecido.Value));
-
-        // 3. Status Filter (Active/Inactive Fabrics)
-        // Logic: 
-        // - "ativos": Show modules that have AT LEAST ONE active fabric (or no fabrics? usually no).
-        //             AND filter the included collection to show ONLY active fabrics.
-        // - "inativos": Show modules that have AT LEAST ONE inactive fabric.
-        // - "todos": Show everything.
-        
-        // IMPORTANT: EF Core Include filtering.
-        // We need to filter the PARENT query to only return relevant modules, 
-        // AND we need to filter the CHILD collection. 
-        // Filtered Include is supported in simpler queries, but combining with parent Where needs care.
-        
-        if (status == "ativos")
-        {
-             // Only modules that have at least one active fabric OR have no fabrics at all (maybe? usually user wants to see what is sellable)
-             // Let's assume user wants to see modules that are "Active". Since Modulo doesn't have flag, 
-             // "Active Module" = "Has Active Fabrics".
-             // However, if a module has NO fabrics, should it appear? Yes, probably, to add fabrics.
-             // But if I filter "Ativos", I expect to see active stuff.
-             // Let's stick to: "Show me modules, and only their active fabrics".
-             // Parent filter: Don't restrict parent based on fabric status unless explicitly requested.
-             // But if I hide all users fabrics, the row might look empty.
-             // Let's just filter the INCLUDE.
-             query = query.Include(m => m.ModulosTecidos.Where(mt => mt.FlAtivo));
-             // Note: Re-declaring Include overwrites previous Include.
-        }
-        else if (status == "inativos")
-        {
-             query = query.Include(m => m.ModulosTecidos.Where(mt => !mt.FlAtivo));
-             // Also filter parent to only show modules that HAVE inactive fabrics?
-             query = query.Where(m => m.ModulosTecidos.Any(mt => !mt.FlAtivo));
-        }
-        else // todos
-        {
-            // Keep original include (all fabrics)
-            // But we already defined it above.
-            // Be careful not to double include or lose the ThenInclude(Tecido).
-            // Actually, the top-level Include at line 30 already includes ALL. 
-            // We need to conditionally apply the Include with filter REPLACING the top one if strictly needed,
-            // or just rely on the top one for "todos".
-        }
-
-        // Redoing Includes to be safe and clean:
-        // We must build the query from scratch or reset it because we can't easily "remove" an include.
-        // Let's restart the query definition to apply the specific Include strategy.
-        
-        query = _db.Modulos.AsNoTracking();
+        // Nota de performance/Egress:
+        // Usa AsSplitQuery() e não inclui Marca.Imagem na consulta SQL para evitar multiplicar
+        // a coluna binária (bytea) pelas milhares de linhas de modulo_tecido no JOIN.
+        // Os metadados da Marca (Id, Nome, Observacao, FlAtivo) são anexados do cache em memória.
+        IQueryable<Modulo> query = _db.Modulos.AsNoTracking();
 
         if (status == "ativos")
         {
@@ -244,25 +193,23 @@ public class ModulosController : ControllerBase
         }
         else if (status == "inativos")
         {
-             query = query.Include(m => m.ModulosTecidos.Where(mt => !mt.FlAtivo))
-                          .ThenInclude(mt => mt.Tecido);
-             query = query.Where(m => m.ModulosTecidos.Any(mt => !mt.FlAtivo)); 
+            query = query.Include(m => m.ModulosTecidos.Where(mt => !mt.FlAtivo))
+                         .ThenInclude(mt => mt.Tecido);
+            query = query.Where(m => m.ModulosTecidos.Any(mt => !mt.FlAtivo));
         }
-        else 
+        else
         {
             query = query.Include(m => m.ModulosTecidos)
                          .ThenInclude(mt => mt.Tecido);
         }
 
-        query = query.Include(m => m.Marca); 
-
-        // Apply same filters as before
+        // Filter Brands (always active) without selecting Marca.Imagem from DB
         query = query.Where(x => x.Marca != null && x.Marca.FlAtivo);
-        
+
         if (!string.IsNullOrEmpty(search))
         {
             var lower = search.ToLower();
-            query = query.Where(x => x.Descricao.ToLower().Contains(lower) || 
+            query = query.Where(x => x.Descricao.ToLower().Contains(lower) ||
                                      x.Id.ToString().Contains(lower) ||
                                      (x.Marca != null && x.Marca.Nome.ToLower().Contains(lower)));
         }
@@ -271,22 +218,29 @@ public class ModulosController : ControllerBase
         if (idMarca.HasValue) query = query.Where(x => x.IdMarca == idMarca.Value);
         if (idTecido.HasValue) query = query.Where(x => x.ModulosTecidos.Any(mt => mt.IdTecido == idTecido.Value));
 
-
         var total = await query.CountAsync();
-        
+
         var items = await query
+            .AsSplitQuery()
             .OrderByDescending(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync();
 
-        return Ok(new 
-        { 
-            items, 
-            total, 
-            page, 
-            pageSize, 
-            totalPages = (int)Math.Ceiling(total / (double)pageSize) 
+        var marcasLightDict = await _cache.GetMarcasLightDictionaryAsync(_db);
+        foreach (var item in items)
+        {
+            if (marcasLightDict.TryGetValue(item.IdMarca, out var marcaLight))
+                item.Marca = marcaLight;
+        }
+
+        return Ok(new
+        {
+            items,
+            total,
+            page,
+            pageSize,
+            totalPages = (int)Math.Ceiling(total / (double)pageSize)
         });
     }
 
@@ -327,16 +281,22 @@ public class ModulosController : ControllerBase
             .OrderBy(x => x!.Nome)
             .ToListAsync();
 
-        // Available Marcas
-        // Use explicitly typed variable to accept both IIncludableQueryable from Include and IQueryable from ApplyFilters
-        IQueryable<Modulo> qMarca = _db.Modulos.AsNoTracking().Include(m => m.Marca); 
+        // Available Marcas: consulta apenas os IDs no banco e hidrata Nome/Imagem do cache em memória
+        IQueryable<Modulo> qMarca = _db.Modulos.AsNoTracking();
         qMarca = ApplyFilters(qMarca, "marca");
-        var marcas = await qMarca
+        var marcaIds = await qMarca
             .Where(x => x.Marca != null && x.Marca.FlAtivo)
-            .Select(x => new { x.Marca!.Id, x.Marca.Nome, x.Marca.Imagem })
+            .Select(x => x.IdMarca)
             .Distinct()
-            .OrderBy(x => x!.Nome)
             .ToListAsync();
+
+        var marcasDict = await _cache.GetMarcasDictionaryAsync(_db);
+        var marcas = marcaIds
+            .Where(id => marcasDict.ContainsKey(id))
+            .Select(id => marcasDict[id])
+            .OrderBy(x => x.Nome)
+            .Select(x => new { x.Id, x.Nome, x.Imagem })
+            .ToList();
 
         // Available Tecidos (via ModuloTecido)
         var qTec = _db.ModulosTecidos.AsNoTracking().Include(mt => mt.Tecido).AsQueryable();
@@ -361,11 +321,17 @@ public class ModulosController : ControllerBase
     {
         var item = await _db.Modulos
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(m => m.ModulosTecidos)
                 .ThenInclude(mt => mt.Tecido)
-            .Include(m => m.Marca)
             .FirstOrDefaultAsync(x => x.Id == id);
-        return item is null ? NotFound() : item;
+        if (item is null) return NotFound();
+
+        var marcasDict = await _cache.GetMarcasDictionaryAsync(_db);
+        if (marcasDict.TryGetValue(item.IdMarca, out var marca))
+            item.Marca = marca;
+
+        return item;
     }
 
     [HttpPost]
@@ -375,6 +341,7 @@ public class ModulosController : ControllerBase
 
         _db.Modulos.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
 
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
@@ -398,6 +365,7 @@ public class ModulosController : ControllerBase
         item.M3 = CalcM3(item);
 
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 
@@ -409,6 +377,7 @@ public class ModulosController : ControllerBase
 
         _db.Modulos.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 }

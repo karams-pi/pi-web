@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -10,7 +11,13 @@ namespace Pi.Api.Controllers;
 public class TecidosController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public TecidosController(AppDbContext db) => _db = db;
+    private readonly CatalogCacheService _cache;
+
+    public TecidosController(AppDbContext db, CatalogCacheService cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Tecido>>> GetAll()
@@ -28,6 +35,7 @@ public class TecidosController : ControllerBase
     {
         _db.Tecidos.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
 
@@ -39,6 +47,7 @@ public class TecidosController : ControllerBase
 
         item.Nome = input.Nome;
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 
@@ -50,6 +59,7 @@ public class TecidosController : ControllerBase
 
         _db.Tecidos.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 }

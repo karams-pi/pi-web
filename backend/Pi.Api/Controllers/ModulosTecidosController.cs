@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -10,39 +11,18 @@ namespace Pi.Api.Controllers;
 public class ModulosTecidosController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public ModulosTecidosController(AppDbContext db) => _db = db;
+    private readonly CatalogCacheService _cache;
+
+    public ModulosTecidosController(AppDbContext db, CatalogCacheService cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     [HttpGet]
     public async Task<ActionResult<object>> GetAll()
     {
-        var list = await _db.ModulosTecidos
-            .Where(x => x.FlAtivo)
-            .AsNoTracking()
-            .Select(x => new
-            {
-                x.Id,
-                x.IdModulo,
-                x.IdTecido,
-                x.ValorTecido,
-                x.CodigoModuloTecido,
-                Modulo = new
-                {
-                    x.Modulo!.Id,
-                    x.Modulo.Descricao,
-                    Categoria = new { x.Modulo.Categoria!.Id, x.Modulo.Categoria.Nome },
-                    Fornecedor = new { x.Modulo.Fornecedor!.Id, x.Modulo.Fornecedor.Nome },
-                    Marca = new { x.Modulo.Marca!.Id, x.Modulo.Marca.Nome },
-                    x.Modulo.Largura,
-                    x.Modulo.Profundidade,
-                    x.Modulo.Altura,
-                    x.Modulo.Pa,
-                    x.Modulo.M3
-                },
-                Tecido = new { x.Tecido!.Id, x.Tecido.Nome }
-            })
-            .OrderBy(x => x.Id)
-            .ToListAsync();
-
+        var list = await _cache.GetModulosTecidosAtivosAsync(_db);
         return Ok(list);
     }
 
@@ -58,6 +38,7 @@ public class ModulosTecidosController : ControllerBase
     {
         _db.ModulosTecidos.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
 
@@ -72,6 +53,7 @@ public class ModulosTecidosController : ControllerBase
         item.ValorTecido = input.ValorTecido;
 
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 
@@ -83,6 +65,7 @@ public class ModulosTecidosController : ControllerBase
 
         _db.ModulosTecidos.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 }

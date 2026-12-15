@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -10,17 +11,23 @@ namespace Pi.Api.Controllers;
 public class MarcasController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public MarcasController(AppDbContext db) => _db = db;
+    private readonly CatalogCacheService _cache;
+
+    public MarcasController(AppDbContext db, CatalogCacheService cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Marca>>> GetAll()
-        => await _db.Marcas.AsNoTracking().OrderBy(x => x.Id).ToListAsync();
+        => Ok(await _cache.GetMarcasAsync(_db));
 
     [HttpGet("{id:long}")]
     public async Task<ActionResult<Marca>> GetById(long id)
     {
-        var item = await _db.Marcas.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id);
-        return item is null ? NotFound() : item;
+        var dict = await _cache.GetMarcasDictionaryAsync(_db);
+        return dict.TryGetValue(id, out var item) ? item : NotFound();
     }
 
     [HttpPost]
@@ -28,6 +35,7 @@ public class MarcasController : ControllerBase
     {
         _db.Marcas.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateMarcas();
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
 
@@ -43,6 +51,7 @@ public class MarcasController : ControllerBase
         item.FlAtivo = input.FlAtivo;
 
         await _db.SaveChangesAsync();
+        _cache.InvalidateMarcas();
         return NoContent();
     }
 
@@ -54,6 +63,7 @@ public class MarcasController : ControllerBase
 
         _db.Marcas.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateMarcas();
         return NoContent();
     }
 }

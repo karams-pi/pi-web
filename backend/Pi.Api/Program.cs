@@ -47,6 +47,8 @@ builder.Services.AddHttpClient<Pi.Api.Services.CotacaoService>()
     {
         UseProxy = false
     });
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<Pi.Api.Services.CatalogCacheService>();
 builder.Services.AddScoped<Pi.Api.Services.ICalculoService, Pi.Api.Services.CalculoService>();
 builder.Services.AddScoped<Pi.Api.Services.IEdcCalculationService, Pi.Api.Services.EdcCalculationService>();
 builder.Services.AddScoped<Pi.Api.Services.ExcelImportService>();

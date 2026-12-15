@@ -12,11 +12,13 @@ public class ImportController : ControllerBase
 {
     private readonly ExcelImportService _importService;
     private readonly AppDbContext _context;
+    private readonly CatalogCacheService _cache;
 
-    public ImportController(ExcelImportService importService, AppDbContext context)
+    public ImportController(ExcelImportService importService, AppDbContext context, CatalogCacheService cache)
     {
         _importService = importService;
         _context = context;
+        _cache = cache;
     }
 
     [HttpPost("tabela-precos")]
@@ -35,6 +37,7 @@ public class ImportController : ControllerBase
             await _importService.ImportarTabelaPrecosAsync(stream, idFornecedor, dtRevisao);
             
             await transaction.CommitAsync();
+            _cache.InvalidateAll();
             return Ok(new { message = "Importação concluída com sucesso!" });
         }
         catch (Exception ex)
@@ -61,6 +64,7 @@ public class ImportController : ControllerBase
             await _importService.ImportarKaramsAsync(stream, idFornecedor, dtRevisao);
 
             await transaction.CommitAsync();
+            _cache.InvalidateAll();
             return Ok(new { message = "Importação Karams concluída com sucesso!" });
         }
         catch (Exception ex)
@@ -94,6 +98,7 @@ public class ImportController : ControllerBase
             await _importService.ImportarKoyoAsync(stream, idFornecedor, dtRevisao);
 
             await transaction.CommitAsync();
+            _cache.InvalidateAll();
             return Ok(new { message = "Importação Koyo concluída com sucesso!" });
         }
         catch (Exception ex)
@@ -125,6 +130,7 @@ public class ImportController : ControllerBase
             await _importService.ImportarFerguileAsync(stream, idFornecedor, dtRevisao);
 
             await transaction.CommitAsync();
+            _cache.InvalidateAll();
             return Ok(new { message = "Importação Ferguile concluída com sucesso!" });
         }
         catch (Exception ex)
@@ -163,6 +169,7 @@ public class ImportController : ControllerBase
             else
             {
                 await transaction.CommitAsync();
+                _cache.InvalidateAll();
             }
             
             return Ok(new { 
@@ -214,6 +221,7 @@ public class ImportController : ControllerBase
         try
         {
             await _importService.SincronizarItensAsync(request);
+            _cache.InvalidateAll();
             return Ok(new { message = "Itens sincronizados com sucesso!" });
         }
         catch (Exception ex)

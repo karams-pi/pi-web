@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Pi.Api.Data;
 using Pi.Api.Models;
+using Pi.Api.Services;
 
 namespace Pi.Api.Controllers;
 
@@ -10,7 +11,13 @@ namespace Pi.Api.Controllers;
 public class CategoriasController : ControllerBase
 {
     private readonly AppDbContext _db;
-    public CategoriasController(AppDbContext db) => _db = db;
+    private readonly CatalogCacheService _cache;
+
+    public CategoriasController(AppDbContext db, CatalogCacheService cache)
+    {
+        _db = db;
+        _cache = cache;
+    }
 
     [HttpGet]
     public async Task<ActionResult<IEnumerable<Categoria>>> GetAll()
@@ -28,6 +35,7 @@ public class CategoriasController : ControllerBase
     {
         _db.Categorias.Add(input);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return CreatedAtAction(nameof(GetById), new { id = input.Id }, input);
     }
 
@@ -39,6 +47,7 @@ public class CategoriasController : ControllerBase
 
         item.Nome = input.Nome;
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 
@@ -50,6 +59,7 @@ public class CategoriasController : ControllerBase
 
         _db.Categorias.Remove(item);
         await _db.SaveChangesAsync();
+        _cache.InvalidateModulosTecidos();
         return NoContent();
     }
 }
