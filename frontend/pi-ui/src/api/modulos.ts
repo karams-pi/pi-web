@@ -11,7 +11,8 @@ export async function listModulos(
   idCategoria?: number,
   idMarca?: number,
   idTecido?: number,
-  status: 'ativos' | 'inativos' | 'todos' = 'ativos'
+  status: 'ativos' | 'inativos' | 'todos' = 'ativos',
+  signal?: AbortSignal
 ) {
   const query = new URLSearchParams({
     search,
@@ -26,7 +27,8 @@ export async function listModulos(
   if (idTecido) query.append("idTecido", String(idTecido));
 
   return apiGet<{ items: Modulo[]; total: number; totalPages: number }>(
-    `/api/modulos?${query.toString()}`
+    `/api/modulos?${query.toString()}`,
+    signal ? { signal } : undefined
   );
 }
 
@@ -73,20 +75,23 @@ export async function getModuleFilters(
   idFornecedor?: number,
   idCategoria?: number,
   idMarca?: number,
-  idTecido?: number
+  idTecido?: number,
+  includeImages = true,
+  signal?: AbortSignal
 ) {
   const query = new URLSearchParams();
   if (idFornecedor) query.append("idFornecedor", String(idFornecedor));
   if (idCategoria) query.append("idCategoria", String(idCategoria));
   if (idMarca) query.append("idMarca", String(idMarca));
   if (idTecido) query.append("idTecido", String(idTecido));
+  if (!includeImages) query.append("includeImages", "false");
 
   return apiGet<{
     fornecedores: import("./types").Fornecedor[];
     categorias: import("./types").Categoria[];
     marcas: import("./types").Marca[];
     tecidos: import("./types").Tecido[];
-  }>(`/api/modulos/filters?${query.toString()}`);
+  }>(`/api/modulos/filters?${query.toString()}`, signal ? { signal } : undefined);
 }
 export async function exportModulosExcel(params: {
   ids?: number[];

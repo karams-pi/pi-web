@@ -206,9 +206,9 @@ public class ModulosController : ControllerBase
         // Filter Brands (always active) without selecting Marca.Imagem from DB
         query = query.Where(x => x.Marca != null && x.Marca.FlAtivo);
 
-        if (!string.IsNullOrEmpty(search))
+        if (!string.IsNullOrWhiteSpace(search))
         {
-            var lower = search.ToLower();
+            var lower = search.Trim().ToLower();
             query = query.Where(x => x.Descricao.ToLower().Contains(lower) ||
                                      x.Id.ToString().Contains(lower) ||
                                      (x.Marca != null && x.Marca.Nome.ToLower().Contains(lower)));
@@ -249,7 +249,8 @@ public class ModulosController : ControllerBase
         [FromQuery] long? idFornecedor,
         [FromQuery] long? idCategoria,
         [FromQuery] long? idMarca,
-        [FromQuery] long? idTecido)
+        [FromQuery] long? idTecido,
+        [FromQuery] bool includeImages = true)
     {
         // Helper to apply filters EXCEPT the one being loaded (exclusion logic)
         IQueryable<Modulo> ApplyFilters(IQueryable<Modulo> q, string exclude)
@@ -295,7 +296,7 @@ public class ModulosController : ControllerBase
             .Where(id => marcasDict.ContainsKey(id))
             .Select(id => marcasDict[id])
             .OrderBy(x => x.Nome)
-            .Select(x => new { x.Id, x.Nome, x.Imagem })
+            .Select(x => new { x.Id, x.Nome, Imagem = includeImages ? x.Imagem : null })
             .ToList();
 
         // Available Tecidos (via ModuloTecido)

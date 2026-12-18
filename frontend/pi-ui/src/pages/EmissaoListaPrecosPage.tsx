@@ -43,6 +43,7 @@ interface SelectedItem {
 
 export default function EmissaoListaPrecosPage() {
   const [items, setItems] = useState<Modulo[]>([]); // Results from search
+  const [totalModules, setTotalModules] = useState<number>(0);
   const [selectedItems, setSelectedItems] = useState<SelectedItem[]>([]); // Selection for the list
   
   // Filters
@@ -105,6 +106,11 @@ export default function EmissaoListaPrecosPage() {
   const [exportLoading, setExportLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
 
+  const modulesReqIdRef = useRef(0);
+  const filtersReqIdRef = useRef(0);
+  const activeFiltersRef = useRef({ filterFornecedor: "", filterCategoria: "", filterMarca: "", filterTecido: "" });
+  activeFiltersRef.current = { filterFornecedor, filterCategoria, filterMarca, filterTecido };
+
   const [nomeReferencia, setNomeReferencia] = useState("");
   const [history, setHistory] = useState<ListaEmitida[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -130,14 +136,20 @@ export default function EmissaoListaPrecosPage() {
       configs.forEach(conf => { if (conf) map.set(conf.idFornecedor ?? null, conf); });
       setConfigsMap(map);
 
-      setFornecedores(f);
+      const activeMarcas = m.filter(brand => brand.flAtivo !== false).sort((a, b) => a.nome.localeCompare(b.nome));
       setAllFornecedores(f);
-      setCategorias(c);
       setAllCategorias(c);
-      setMarcas(m);
       setAllMarcas(m);
-      setTecidos(t);
       setAllTecidos(t);
+
+      // Só preenche os combos com a lista geral se nenhum filtro já tiver sido selecionado
+      const cur = activeFiltersRef.current;
+      if (!cur.filterFornecedor && !cur.filterCategoria && !cur.filterMarca && !cur.filterTecido) {
+        setFornecedores(f);
+        setCategorias(c);
+        setMarcas(activeMarcas);
+        setTecidos(t);
+      }
     }).catch(console.error)
       .finally(() => setInitialLoading(false));
   }, []);
@@ -172,44 +184,87 @@ export default function EmissaoListaPrecosPage() {
     loadHistory();
   }, [loadHistory]);
 
-  // Load dynamic filters
-  const loadFilters = useCallback(async () => {
-    try {
-      const res = await getModuleFilters(
-        filterFornecedor ? Number(filterFornecedor) : undefined,
-        filterCategoria ? Number(filterCategoria) : undefined,
-        filterMarca ? Number(filterMarca) : undefined,
-        filterTecido ? Number(filterTecido) : undefined
-      );
-      setFornecedores(res.fornecedores);
-      setCategorias(res.categorias);
-      setMarcas(res.marcas);
-      setTecidos(res.tecidos);
-    } catch (e) { console.error(e); }
-  }, [filterFornecedor, filterCategoria, filterMarca, filterTecido]);
-
-  useEffect(() => { loadFilters(); }, [loadFilters]);
-
-  // Load modules based on filters
-  const loadModules = useCallback(async () => {
-    try {
-      setLoading(true);
-      const res = await listModulos(search, 1, 5000, 
-        filterFornecedor ? Number(filterFornecedor) : undefined,
-        filterCategoria ? Number(filterCategoria) : undefined,
-        filterMarca ? Number(filterMarca) : undefined,
-        filterTecido ? Number(filterTecido) : undefined,
-        'ativos'
-      );
-      setItems(res.items);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
-  }, [search, filterFornecedor, filterCategoria, filterMarca, filterTecido]);
-
+  // Load dynamic filters (apenas quando há algum filtro ativo, evitando consultas extras no Supabase e race conditions)
   useEffect(() => {
-    const timer = setTimeout(loadModules, 300);
-    return () => clearTimeout(timer);
-  }, [loadModules]);
+    const hasFilter = Boolean(filterFornecedor || filterCategoria || filterMarca || filterTecido);
+
+    if (!hasFilter) {
+      if (allFornecedores.length > 0) setFornecedores(allFornecedores);
+      if (allCategorias.length > 0) setCategorias(allCategorias);
+      if (allMarcas.length > 0) {
+        setMarcas(allMarcas.filter(m => m.flAtivo !== false).sort((a, b) => a.nome.localeCompare(b.nome)));
+      }
+      if (allTecidos.length > 0) setTecidos(allTecidos);
+      return;
+    }
+
+    const controller = new AbortController();
+    const reqId = ++filtersReqIdRef.current;
+
+    (async () => {
+      try {
+        const res = await getModuleFilters(
+          filterFornecedor ? Number(filterFornecedor) : undefined,
+          filterCategoria ? Number(filterCategoria) : undefined,
+          filterMarca ? Number(filterMarca) : undefined,
+          filterTecido ? Number(filterTecido) : undefined,
+          false,
+          controller.signal
+        );
+        if (reqId !== filtersReqIdRef.current) return;
+        setFornecedores(res.fornecedores);
+        setCategorias(res.categorias);
+        setMarcas(res.marcas);
+        setTecidos(res.tecidos);
+      } catch (e: any) {
+        if (e?.name !== "AbortError") console.error(e);
+      }
+    })();
+
+    return () => controller.abort();
+  }, [filterFornecedor, filterCategoria, filterMarca, filterTecido, allFornecedores, allCategorias, allMarcas, allTecidos]);
+
+  // Load modules based on filters (com AbortController + controle de sequência para nunca sobrescrever busca atual,
+  // e pageSize reduzido quando sem filtro para economizar Egress no Supabase)
+  useEffect(() => {
+    const controller = new AbortController();
+    const reqId = ++modulesReqIdRef.current;
+    const hasAnyFilterOrSearch = Boolean(
+      search.trim() || filterFornecedor || filterCategoria || filterMarca || filterTecido
+    );
+    const effectivePageSize = hasAnyFilterOrSearch ? 5000 : 50;
+
+    const timer = setTimeout(async () => {
+      try {
+        setLoading(true);
+        const res = await listModulos(
+          search.trim(),
+          1,
+          effectivePageSize,
+          filterFornecedor ? Number(filterFornecedor) : undefined,
+          filterCategoria ? Number(filterCategoria) : undefined,
+          filterMarca ? Number(filterMarca) : undefined,
+          filterTecido ? Number(filterTecido) : undefined,
+          'ativos',
+          controller.signal
+        );
+        if (reqId !== modulesReqIdRef.current) return;
+        setItems(res.items);
+        setTotalModules(res.total);
+      } catch (e: any) {
+        if (e?.name !== "AbortError") console.error(e);
+      } finally {
+        if (reqId === modulesReqIdRef.current) {
+          setLoading(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search, filterFornecedor, filterCategoria, filterMarca, filterTecido]);
 
   // Handle Freight Selection
   useEffect(() => {
@@ -804,6 +859,13 @@ export default function EmissaoListaPrecosPage() {
                           </td>
                         </tr>
                       ))}
+                      {items.length > 0 && totalModules > items.length && (
+                        <tr>
+                          <td colSpan={2} style={{ textAlign: 'center', padding: 12, color: '#94a3b8', fontSize: '0.8rem' }}>
+                            Exibindo {items.length} de {totalModules} módulos. Use os filtros ou digite na busca acima para encontrar outros modelos.
+                          </td>
+                        </tr>
+                      )}
                       {items.length === 0 && (
                         <tr><td colSpan={2} style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>Nenhum módulo encontrado</td></tr>
                       )}
