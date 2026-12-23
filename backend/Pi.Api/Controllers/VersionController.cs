@@ -20,6 +20,36 @@ public class VersionController : ControllerBase
         _env = env;
     }
 
+    [HttpGet("health")]
+    public async Task<IActionResult> Health(CancellationToken ct)
+    {
+        try
+        {
+            var id = await _context.VersoesDoSistema
+                .AsNoTracking()
+                .Select(v => v.Id)
+                .FirstOrDefaultAsync(ct);
+
+            return Ok(new
+            {
+                status = "ok",
+                db = "connected",
+                probeId = id,
+                timestamp = DateTime.UtcNow
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(503, new
+            {
+                status = "error",
+                db = "unavailable",
+                message = ex.Message,
+                timestamp = DateTime.UtcNow
+            });
+        }
+    }
+
     [HttpGet]
     public async Task<IActionResult> GetVersion()
     {

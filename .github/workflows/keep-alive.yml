@@ -1,0 +1,49 @@
+name: Keep Alive - Supabase & Render
+
+on:
+  schedule:
+    # Roda 2x por semana (Segunda e Quinta às 12:00 UTC / 09:00 BRT)
+    # Mantém o Supabase Free ativo (limite de pausa: 7 dias de inatividade)
+    # consumindo menos de 20 KB/mês de Egress e ~2h/mês no Render.
+    - cron: '0 12 * * 1,4'
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    name: Ping Backend + Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping /api/pi/version/health (com tolerância para cold start do Render)
+        run: |
+          HEALTH_URL="https://pi-backend-p6z3.onrender.com/api/pi/version/health"
+          FALLBACK_URL="https://pi-backend-p6z3.onrender.com/api/pi/version"
+
+          for attempt in 1 2 3 4; do
+            echo "Tentativa $attempt: consultando $HEALTH_URL ..."
+            HTTP_CODE=$(curl -sS -o /tmp/health_body.txt -w "%{http_code}" --max-time 60 "$HEALTH_URL" || echo "000")
+            echo "HTTP $HTTP_CODE - $(cat /tmp/health_body.txt)"
+
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "Backend e Supabase ativos e respondendo normalmente!"
+              exit 0
+            fi
+
+            # Fallback caso o backend ainda esteja em uma versão anterior ao endpoint /health
+            if [ "$HTTP_CODE" = "404" ]; then
+              echo "Endpoint /health ainda não publicado; usando fallback $FALLBACK_URL ..."
+              FB_CODE=$(curl -sS -o /tmp/health_body.txt -w "%{http_code}" --max-time 60 "$FALLBACK_URL" || echo "000")
+              echo "Fallback HTTP $FB_CODE"
+              if [ "$FB_CODE" = "200" ]; then
+                exit 0
+              fi
+            fi
+
+            if [ "$attempt" -lt 4 ]; then
+              echo "Aguardando 20s antes da próxima tentativa (cold start do Render)..."
+              sleep 20
+            fi
+          done
+
+          echo "::error::Falha ao conectar no backend/Supabase após 4 tentativas (último status HTTP: $HTTP_CODE)."
+          exit 1
